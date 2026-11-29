@@ -187,6 +187,11 @@ fetch('cracks.json').then(r => r.json()).then(d => {
 
 function startCase(c){
   cur = c;
+  // 候補の表示順を毎回シャッフルする（データ上の正解位置の偏りをなくす）
+  for (let i = cur.candidates.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random() * (i + 1));
+    [cur.candidates[i], cur.candidates[j]] = [cur.candidates[j], cur.candidates[i]];
+  }
   answerId = cur.candidates.find(x => x.answer).id;
   alive = new Set(cur.candidates.map(x => x.id));
   used = new Set(); wronged = new Set(); spent = 0; mistakes = 0; finished = false;
