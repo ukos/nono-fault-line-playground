@@ -33,7 +33,83 @@
   <div id="case-list"></div>
 </div>
 <script>
+/* NONO GAMES 標準の効果音モジュール（nono-sfx v1, 2026-12-07）
+   - 録音素材: Kenney の CC0 パック（Impact Sounds / RPG Audio / Interface Sounds）を MP3 にしたもの。
+     ゲームは使う分だけ assets/sfx/ に写し、SFX_FILES に「名前: [ファイル, ...]」で並べる（複数なら毎回ランダム）。
+   - 合成音: 動物の声など素材にないものは Web Audio で作る（SFX_SYNTH）。
+   - 音はゲームの AudioContext（AC）と主音量（master）に流す。BGM の ON/OFF がそのまま効く。
+   使い方: sfxInit(AC, master, "assets/sfx/") を音の解錠後に1回、あとは sfx("名前", {vol, rate, pan})。 */
+const SFX = { ac:null, out:null, base:"", buf:{}, loading:{}, last:{} };
+const SFX_FILES = {};   // the game fills this: name -> [file, ...]
+const SFX_SYNTH = {};   // name -> function(ac, out, t, opt)
+function sfxInit(ac, master, base){
+  if(SFX.ac || !ac) return;
+  SFX.ac = ac; SFX.base = base || "assets/sfx/";
+  SFX.out = ac.createGain(); SFX.out.gain.value = 0.8; SFX.out.connect(master || ac.destination);
+  for(const k in SFX_FILES) for(const f of SFX_FILES[k]) sfxLoad(f);
+}
+function sfxLoad(f){
+  if(SFX.buf[f] || SFX.loading[f] || !SFX.ac) return;
+  SFX.loading[f] = true;
+  fetch(SFX.base + f).then(r=>r.arrayBuffer()).then(a=>new Promise((ok,ng)=>SFX.ac.decodeAudioData(a, ok, ng)))
+    .then(b=>{ SFX.buf[f]=b; }).catch(()=>{}).finally(()=>{ SFX.loading[f]=false; });
+}
+function sfx(name, opt){
+  const ac=SFX.ac; if(!ac || ac.state!=="running") return;
+  const o=opt||{}, t=ac.currentTime;
+  // the same sound at most every 40 ms (footsteps and hits pile up otherwise)
+  if(SFX.last[name] && t-SFX.last[name] < (o.gap||0.04)) return; SFX.last[name]=t;
+  let node = SFX.out;
+  if(o.pan && ac.createStereoPanner){ const p=ac.createStereoPanner(); p.pan.value=Math.max(-1,Math.min(1,o.pan)); p.connect(node); node=p; }
+  if(SFX_SYNTH[name]){ SFX_SYNTH[name](ac, node, t, o); return; }
+  const list=SFX_FILES[name]; if(!list) return;
+  const f=list[(Math.random()*list.length)|0], b=SFX.buf[f]; if(!b){ sfxLoad(f); return; }
+  const s=ac.createBufferSource(), g=ac.createGain();
+  s.buffer=b; s.playbackRate.value=(o.rate||1)*(1+(Math.random()-0.5)*(o.vary===undefined?0.08:o.vary));
+  g.gain.value=o.vol===undefined?1:o.vol; s.connect(g); g.connect(node); s.start(t);
+}
+/* ---- synth helpers ---- */
+function sfxNoise(ac, sec){
+  const n=Math.floor(ac.sampleRate*sec), b=ac.createBuffer(1,n,ac.sampleRate), d=b.getChannelData(0);
+  for(let i=0;i<n;i++) d[i]=Math.random()*2-1; return b;
+}
+function sfxEnv(g, t, a, peak, hold, rel){
+  g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(peak,t+a);
+  g.gain.setValueAtTime(peak,t+a+hold); g.gain.exponentialRampToValueAtTime(0.0001,t+a+hold+rel);
+}
+Object.assign(SFX_FILES, {
+  click: ["click_001.mp3"],
+  open: ["open_001.mp3"],
+  close: ["close_001.mp3"],
+  enter: ["maximize_006.mp3"],
+  good: ["confirmation_002.mp3"],
+  bad: ["error_003.mp3"],
+});
+/* FAULT LINE 側の接続： BGM が無いので主音量そのものを効果音スイッチにする（設定は保存する） */
+let AC = null, master = null, openPending = false;
+function sfxEnabled(){ try { return localStorage.getItem('faultline-sfx') !== 'off'; } catch(e){ return true; } }
+function sfxUnlock(){
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain(); master.gain.value = sfxEnabled() ? 1 : 0; master.connect(AC.destination);
+    sfxInit(AC, master, 'assets/sfx/');
+    if (openPending) { openPending = false; sfxOpenCase(); }
+  } catch(e){}
+}
+window.addEventListener('pointerdown', sfxUnlock);
+function sfxOpenCase(){
+  if (!AC) { openPending = true; return; }
+  let n = 0;
+  const iv = setInterval(() => {
+    if (SFX.buf['open_001.mp3'] || ++n > 15) { clearInterval(iv); if (SFX.buf['open_001.mp3']) sfx('open'); }
+  }, 100);
+}
+</script>
+<script>
+  document.getElementById('btn-title').addEventListener('pointerdown', () => sfx('close'));
   document.getElementById('btn-title').onclick = () => location.href = 'index.html';
+  document.addEventListener('pointerdown', e => { if (e.target.closest('.case-btn')) sfx('enter'); });
   const cleared = () => { try { return JSON.parse(localStorage.getItem('faultline-cleared') || '[]'); } catch(e){ return []; } };
   fetch('cases.json').then(r => r.json()).then(d => {
     const done = cleared();
